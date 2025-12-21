@@ -4,10 +4,20 @@ from jinja2 import Environment
 import pytz
 from datetime import datetime
 import tempfile
+from docx2pdf import convert
+import base64
+import os
+import pythoncom
 
 st.set_page_config(page_title="Phiếu bảo hành - Tuấn Anh", layout="centered")
 
 st.title("📄 Phiếu Bảo Hành - Cửa hàng điện thoại Tuấn Anh")
+
+# Khởi tạo session_state để lưu file
+if "docx_file" not in st.session_state:
+    st.session_state.docx_file = None
+if "pdf_file" not in st.session_state:
+    st.session_state.pdf_file = None
 
 # Nhập thông tin khách hàng
 st.subheader("Thông tin khách hàng")
@@ -15,11 +25,12 @@ customer = st.text_input("👤 Tên khách hàng")
 phone = st.text_input("📞 Số điện thoại")
 address = st.text_input("🏠 Địa chỉ")
 
+# Ngày giờ
 tz = pytz.timezone('Asia/Ho_Chi_Minh')
 now = datetime.now(tz)
 date = now.strftime("%d/%m/%Y %H:%M:%S")
 
-# Thông tin sản phẩm (có thể xuống dòng)
+# Thông tin sản phẩm
 st.subheader("Thông tin sản phẩm")
 info_product = st.text_area("📱 Tên hàng hóa (có thể xuống dòng)", height=150)
 quantity = st.number_input("Số lượng", min_value=1, step=1)
@@ -40,9 +51,10 @@ def nl2br(value):
 jinja_env = Environment()
 jinja_env.filters['nl2br'] = nl2br
 
+# Nút tạo phiếu
 if st.button("📄 Tạo phiếu bảo hành"):
     with tempfile.NamedTemporaryFile(delete=False, suffix=".docx") as tmp_docx:
-        doc = DocxTemplate("template_with_placeholders.docx")
+        doc = DocxTemplate("template_with_placeholders.docx")  # file template
         context = {
             "date": date,
             "customer": customer,
@@ -58,13 +70,46 @@ if st.button("📄 Tạo phiếu bảo hành"):
         }
         doc.render(context, jinja_env=jinja_env)
         doc.save(tmp_docx.name)
+        st.session_state.docx_file = tmp_docx.name  # Lưu vào session_state
 
-    st.success("✅ Tạo phiếu DOCX thành công!")
+    # Chuyển sang PDF
+    pdf_path = tmp_docx.name.replace(".docx", ".pdf")
+    try:
+        pythoncom.CoInitialize()
+        convert(tmp_docx.name, pdf_path)
+        pythoncom.CoUninitialize()
+        st.session_state.pdf_file = pdf_path  # Lưu PDF vào session_state
+        pdf_available = True
+    except Exception as e:
+        st.error(f"Lỗi khi chuyển sang PDF: {e}")
+        pdf_available = False
 
-    with open(tmp_docx.name, "rb") as file_docx:
+    st.success("✅ Tạo phiếu thành công!")
+
+# --- Hiển thị nút tải và PDF dựa trên session_state ---
+
+# Tải DOCX
+if st.session_state.docx_file and os.path.exists(st.session_state.docx_file):
+    with open(st.session_state.docx_file, "rb") as file_docx:
         st.download_button(
-            label="⬇️ Tải xuống phiếu bảo hành (DOCX)",
+            label="⬇️ Tải xuống phiếu (DOCX)",
             data=file_docx,
-            file_name="phieu_bao_hanh.docx",
+            file_name=f"{phone}.docx",
             mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         )
+
+# Tải PDF + hiển thị PDF
+if st.session_state.pdf_file and os.path.exists(st.session_state.pdf_file):
+    with open(st.session_state.pdf_file, "rb") as file_pdf:
+        st.download_button(
+            label="⬇️ Tải xuống phiếu (PDF)",
+            data=file_pdf,
+            file_name=f"{phone}.pdf",
+            mime="application/pdf"
+        )
+
+    # Hiển thị PDF trong iframe
+    with open(st.session_state.pdf_file, "rb") as f:
+        base64_pdf = base64.b64encode(f.read()).decode('utf-8')
+    pdf_display = f'<iframe src="data:application/pdf;base64,{base64_pdf}" width="100%" height="600"></iframe>'
+    st.markdown(pdf_display, unsafe_allow_html=True)
